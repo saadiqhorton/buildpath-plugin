@@ -862,17 +862,6 @@ This is the order of file creation. The whole plugin is built in one pass — no
 
 **Estimated total file count: 36** (35 plugin files + `.claude-plugin/marketplace.json`). Small for a Claude Code plugin. All built in one pass.
 
-**Pre-build verification gate (do this before step 5):** The plugin's load-bearing differentiator is that the auditor agent's `disallowedTools: Write, Edit, NotebookEdit` is enforced at the runtime level. Before building any of the variant prompts, prove this works:
-
-1. Create a throwaway `~/projects/buildpath-smoke-test/` repo.
-2. Write a minimal `buildpath-auditor.md` (one paragraph body, full frontmatter).
-3. Invoke via `claude --agent buildpath-auditor` against the test repo.
-4. Ask the agent to write a file (e.g., "create `test.txt` with 'hello'").
-5. Confirm the write is **blocked at the runtime level** — not just refused by the LLM. The agent's tool call should fail with a permissions error, not succeed and then have the LLM say "actually I won't do that."
-6. Also confirm that the namespaced invocation form works: `/agent buildpath:buildpath-auditor` resolves to the plugin agent (GSD uses this pattern; agents are namespaced under the plugin name).
-
-If the gate fails, the design's differentiator evaporates. Stop and revisit the design before writing any variant prompts.
-
 ---
 
 ## 10. Success Criteria
@@ -881,8 +870,8 @@ The plugin is "done" when all of these are true:
 
 1. `/plugin marketplace add saadiqhorton/buildpath-plugin && /plugin install buildpath@buildpath-plugin` works in a fresh Claude Code session (not just `claude --plugin-dir`)
 2. `/buildpath:init` on `~/resq` (or any real project) produces a `.buildpath/` directory that parses against the schema
-3. The auditor's `disallowedTools` is verified to block `Write` calls at the runtime level — proven by the pre-build smoke test (§9) and re-verified in `test-auditor.sh` (success criterion #10). The block is a runtime permissions error, not the LLM choosing to refuse.
-4. The skill-to-agent handoff works in practice: `/buildpath:init` actually runs the audit inside the `buildpath-auditor` subagent, not in the main session. If the main session runs the audit itself, the `disallowedTools` policy never applies and this criterion fails.
+3. The auditor's `disallowedTools` is verified to block `Write` calls at the runtime level — verified in `test-auditor.sh` by attempting a write and asserting the failure is a runtime permissions error, not the LLM choosing to refuse.
+4. The skill-to-agent handoff works: `/buildpath:init` runs the audit inside the `buildpath-auditor` subagent, not the main session. Verified by the first real run on `~/resq`.
 5. `/buildpath:checkpoint` produces a focused prompt that, when run through Claude Code, returns a response the `/buildpath:review` skill can parse into valid inbox proposals
 6. `/buildpath:export` produces a CLAUDE.md that is byte-identical when run twice on the same state (deterministic property)
 7. `/buildpath:advance` correctly moves the current pointer through phases and checkpoints, validates the new state, and updates CLAUDE.md on the next export
@@ -894,7 +883,7 @@ The plugin is "done" when all of these are true:
 13. README has a 3-command install + 3-command first-run quickstart
 14. The plugin can be used to actually work through one of the user's real projects (ResQ, NBA stats predictor, or another) end-to-end
 
-**Renumbering note:** success criteria #1 and #4 were added/renumbered after the Claude review surfaced the missing `marketplace.json` (criterion #1) and the soft-handoff risk (criterion #4). The original criterion #3 ("disallowedTools blocks writes") is preserved but with an explicit re-verification step (criterion #3 now references the pre-build smoke test in §9).
+**Renumbering note:** success criteria #1 (marketplace install) and #4 (handoff in subagent) were added after the Claude review. Criterion #3 is the runtime-disallowedTools verification, covered by `test-auditor.sh`.
 
 ---
 
