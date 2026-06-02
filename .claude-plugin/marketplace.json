@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "buildpath-plugin",
+  "owner": {
+    "name": "Saadiq Horton",
+    "email": "saadiqhorton@gmail.com"
+  },
+  "description": "Claude Code marketplace for the buildpath plugin: guided AI build workflow with persistent project memory.",
+  "version": "0.1.0",
+  "plugins": [
+    {
+      "name": "buildpath",
+      "source": "./",
+      "description": "Guided AI build workflow with persistent project memory. Replicates the AIAnchor Build Path loop locally as a Claude Code plugin.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Saadiq Horton",
+        "email": "saadiqhorton@gmail.com"
+      }
+    }
+  ]
+}

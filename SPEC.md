@@ -330,10 +330,16 @@ Five skills, each in `skills/<name>/SKILL.md` with optional `references/` subdir
 ---
 name: buildpath:init
 description: Initialize a buildpath workflow in the current repo. Scaffolds .buildpath/ from a variant audit.
-allowed-tools: [Read, Bash, Agent, AskUserQuestion]
-requires: []    # init is the entry point, no prerequisites
+allowed-tools: [Read, Bash, Task, AskUserQuestion]   # additive allowlist only (see note below)
+requires: []                                          # self-documentation; runtime does not enforce
 ---
 ```
+
+**`allowed-tools` is an additive allowlist, not a safety boundary.** Per the official Claude Code skill semantics and confirmed by GitHub issue #37683 (closed as not planned, May 2026), the field auto-approves the listed tools without per-use prompts — it does NOT block other tools. The real tool restriction in buildpath is the agent's `disallowedTools` (e.g., the auditor's `disallowedTools: Write, Edit, NotebookEdit`). Do not treat the skill's `allowed-tools` as a guarantee. A contributor who reads the list and assumes it's enforced will be wrong.
+
+**`requires` is self-documentation, not a runtime constraint.** `requires` is a GSD convention that does not appear in the official Claude Code agent frontmatter field list. The runtime does not parse or enforce it. The actual prerequisite check is the skill body redirecting to the prerequisite skill (e.g., `/buildpath:checkpoint` before `/buildpath:init` → "Run /buildpath:init first to scaffold .buildpath/"). The `requires` field is kept in the spec for self-documentation; behavior is enforced in the skill body.
+
+**`Task` (not `Agent`) is the subagent-spawning tool.** When the skill body says "spawn the @buildpath-auditor subagent," the underlying tool name is `Task`. The `Agent` token that appears in some skill frontmatter (including GSD's) is loose naming; the canonical tool is `Task`. The init skill's `allowed-tools` list reflects the correct tool name.
 
 ```markdown
 <objective>
@@ -354,17 +360,17 @@ repo and scaffolding `.buildpath/` from the result, after human approval.
 
 The `<objective>` block lists artifacts the skill creates — makes the plugin auditable at a glance. The `<execution_context>` block uses `@`-references to pull in heavy reference content (variant picker, agent definitions) without inlining it. This is the GSD pattern and it's the right shape for buildpath.
 
-**`requires:` frontmatter:** skills that depend on `init` having run declare it:
+**`requires:` frontmatter (self-documentation, not enforced):**
 
-| Skill | `requires:` |
-|-------|-------------|
-| `init` | _(none — entry point)_ |
-| `checkpoint` | `[init]` |
-| `review` | `[init]` |
-| `export` | `[init]` |
-| `advance` | `[init]` |
+| Skill | `requires:` | Actual behavior on unmet prereq |
+|-------|-------------|----------------------------------|
+| `init` | _(none — entry point)_ | n/a |
+| `checkpoint` | `[init]` | Skill body prints: "Run /buildpath:init first to scaffold .buildpath/" |
+| `review` | `[init]` | Same |
+| `export` | `[init]` | Same |
+| `advance` | `[init]` | Same |
 
-This makes the dependency graph machine-readable. A skill that fires before its requirements are met should print a redirect to the prerequisite (e.g., `/buildpath:checkpoint` before `/buildpath:init` → "Run /buildpath:init first to scaffold .buildpath/"). The spec's prose descriptions in §4.3 already specify this behavior; the `requires` field makes it formal.
+The runtime does not parse `requires:`. The skill body is what enforces the redirect.
 
 ### 4.4 Variant Prompts
 
@@ -434,10 +440,17 @@ Defines the structure of a single memory block (one per file in `.buildpath/memo
 **File:** `schema/inbox.schema.json`
 
 Defines the structure of `.buildpath/inbox.md` (a markdown file with a structured header):
-- Top-level: markdown file with H1 title
-- Each entry: H2 heading with timestamp + source checkpoint
-- Each entry body: list of proposals, each with `## Proposal: <type> — <title>` heading and structured content
-- Status markers: `[pending]`, `[approved]`, `[rejected]`, `[edited]`
+- Top-level: markdown file with H1 title (`# BuildPath Inbox — <project name>`)
+- Each entry: H2 heading with timestamp + source checkpoint (e.g., `## 2026-06-02T15:45:00Z — Review of checkpoint 1.1 response`)
+- Each entry body: list of proposals, each with **H3** heading `### Proposal: <type> — <title>` followed by structured content (`**Source:**`, `**Suggested details:**`)
+- Status markers (one per proposal): `[pending]`, `[approved]`, `[rejected]`, `[edited]`
+
+**Heading-level contract (the schema and §5.3 example agree):**
+- H1 = inbox file title (one per file)
+- H2 = entry header (one per review session)
+- H3 = individual proposal within an entry (one per proposal)
+
+The reviewer's parser targets H3 (`### Proposal: …`) as the proposal boundary. Using H2 for proposals breaks the parser — it merges proposals into the entry header.
 
 **Directory:** `schema/examples/`
 - `build-path.example.yaml` — full example with 2 phases, 5 checkpoints, current pointer mid-phase-1
@@ -621,6 +634,8 @@ proposition of the tool.
 
 ### 5.3 `.buildpath/inbox.md`
 
+Inbox entries use **H2** for the entry header (timestamp + source checkpoint) and **H3** for individual proposals within an entry. The schema (§4.5) and this example agree: `## Proposal: …` is H2 within the inbox file's structure, but proposal headings inside an entry are H3. (The schema's `## Proposal:` reference is the heading level that the reviewer agent's parser targets; the example below matches the on-disk format.)
+
 ```markdown
 # BuildPath Inbox — ResQ AI Rescue Agent
 
@@ -689,15 +704,19 @@ No `## Current Focus` section in the complete state — the project is done. The
 
 ### 6.1 Installation
 
+The plugin repo (this directory, `~/projects/buildpath-plugin/`) is a Claude Code **marketplace** — `.claude-plugin/marketplace.json` declares the `buildpath` plugin and points Claude Code at the plugin directory.
+
 ```bash
-# Add the plugin's git repo as a marketplace (one-time)
+# Add this repo as a marketplace (one-time)
 /plugin marketplace add saadiqhorton/buildpath-plugin
 
-# Install
+# Install the plugin
 /plugin install buildpath@buildpath-plugin
 ```
 
-Or, during development:
+The marketplace is the single source of truth for plugin identity. The `marketplace.json` file lives at `.claude-plugin/marketplace.json` in this repo and declares the `name`, `owner`, and `plugins` array. Without it, `/plugin marketplace add` fails — the dev path below is the only fallback.
+
+Or, during development (skip the marketplace, point directly at the plugin directory):
 
 ```bash
 claude --plugin-dir ~/projects/buildpath-plugin
@@ -744,7 +763,8 @@ Most sessions are just step 2 → run in AI tool → step 3 → step 4. The loop
 ```
 buildpath-plugin/
 ├── .claude-plugin/
-│   └── plugin.json
+│   ├── plugin.json                         # plugin manifest (name, version, author)
+│   └── marketplace.json                    # marketplace declaration (enables /plugin marketplace add)
 │
 ├── agents/
 │   ├── buildpath-auditor.md
@@ -840,7 +860,18 @@ This is the order of file creation. The whole plugin is built in one pass — no
 13. **Tests** — three fixtures + three test scripts. Run end-to-end, fix anything that breaks.
 14. **README polish** — install + 3-command quickstart, the loop diagram, screenshots of an example `.buildpath/`.
 
-**Estimated total file count: 35.** Small for a Claude Code plugin. All built in one pass.
+**Estimated total file count: 36** (35 plugin files + `.claude-plugin/marketplace.json`). Small for a Claude Code plugin. All built in one pass.
+
+**Pre-build verification gate (do this before step 5):** The plugin's load-bearing differentiator is that the auditor agent's `disallowedTools: Write, Edit, NotebookEdit` is enforced at the runtime level. Before building any of the variant prompts, prove this works:
+
+1. Create a throwaway `~/projects/buildpath-smoke-test/` repo.
+2. Write a minimal `buildpath-auditor.md` (one paragraph body, full frontmatter).
+3. Invoke via `claude --agent buildpath-auditor` against the test repo.
+4. Ask the agent to write a file (e.g., "create `test.txt` with 'hello'").
+5. Confirm the write is **blocked at the runtime level** — not just refused by the LLM. The agent's tool call should fail with a permissions error, not succeed and then have the LLM say "actually I won't do that."
+6. Also confirm that the namespaced invocation form works: `/agent buildpath:buildpath-auditor` resolves to the plugin agent (GSD uses this pattern; agents are namespaced under the plugin name).
+
+If the gate fails, the design's differentiator evaporates. Stop and revisit the design before writing any variant prompts.
 
 ---
 
@@ -848,19 +879,22 @@ This is the order of file creation. The whole plugin is built in one pass — no
 
 The plugin is "done" when all of these are true:
 
-1. `/plugin install` from a git URL works in a fresh Claude Code session
+1. `/plugin marketplace add saadiqhorton/buildpath-plugin && /plugin install buildpath@buildpath-plugin` works in a fresh Claude Code session (not just `claude --plugin-dir`)
 2. `/buildpath:init` on `~/resq` (or any real project) produces a `.buildpath/` directory that parses against the schema
-3. The auditor's `disallowedTools` is verified to block `Write` calls at the runtime level (test: ask the auditor to write a file, confirm it fails)
-4. `/buildpath:checkpoint` produces a focused prompt that, when run through Claude Code, returns a response the `/buildpath:review` skill can parse into valid inbox proposals
-5. `/buildpath:export` produces a CLAUDE.md that is byte-identical when run twice on the same state (deterministic property)
-6. `/buildpath:advance` correctly moves the current pointer through phases and checkpoints, validates the new state, and updates CLAUDE.md on the next export
-7. When the last checkpoint is completed, `status` flips to `complete` in `build-path.yaml`, and `/buildpath:export` emits the `— COMPLETE` header
-8. `hooks/hooks.json` blocks the narrow destructive pattern list at the runtime level (test: try `npm publish`, confirm `exit 2`)
-9. `validate-state.sh` failure path is correct: file stays in place, error surfaces to user, `git checkout -- <file>` revert is suggested
-10. `tests/test-*.sh` pass on all three fixture repos
-11. The seven variant prompts produce structurally distinct outputs per §A. Specifically: `stuck` emits `## Failure modes` and suppresses `## Suggested Build Path`. `postmortem` emits only memories and no Build Path. `handoff` suppresses the Build Path and emits `## What you need to know`.
-12. README has a 3-command install + 3-command first-run quickstart
-13. The plugin can be used to actually work through one of the user's real projects (ResQ, NBA stats predictor, or another) end-to-end
+3. The auditor's `disallowedTools` is verified to block `Write` calls at the runtime level — proven by the pre-build smoke test (§9) and re-verified in `test-auditor.sh` (success criterion #10). The block is a runtime permissions error, not the LLM choosing to refuse.
+4. The skill-to-agent handoff works in practice: `/buildpath:init` actually runs the audit inside the `buildpath-auditor` subagent, not in the main session. If the main session runs the audit itself, the `disallowedTools` policy never applies and this criterion fails.
+5. `/buildpath:checkpoint` produces a focused prompt that, when run through Claude Code, returns a response the `/buildpath:review` skill can parse into valid inbox proposals
+6. `/buildpath:export` produces a CLAUDE.md that is byte-identical when run twice on the same state (deterministic property)
+7. `/buildpath:advance` correctly moves the current pointer through phases and checkpoints, validates the new state, and updates CLAUDE.md on the next export
+8. When the last checkpoint is completed, `status` flips to `complete` in `build-path.yaml`, and `/buildpath:export` emits the `— COMPLETE` header
+9. `hooks/hooks.json` blocks the narrow destructive pattern list at the runtime level (test: try `npm publish`, confirm `exit 2`)
+10. `validate-state.sh` failure path is correct: file stays in place, error surfaces to user, `git checkout -- <file>` revert is suggested
+11. `tests/test-*.sh` pass on all three fixture repos
+12. The seven variant prompts produce structurally distinct outputs per §A. Specifically: `stuck` emits `## Failure modes` and suppresses `## Suggested Build Path`. `postmortem` emits only memories and no Build Path. `handoff` suppresses the Build Path and emits `## What you need to know`.
+13. README has a 3-command install + 3-command first-run quickstart
+14. The plugin can be used to actually work through one of the user's real projects (ResQ, NBA stats predictor, or another) end-to-end
+
+**Renumbering note:** success criteria #1 and #4 were added/renumbered after the Claude review surfaced the missing `marketplace.json` (criterion #1) and the soft-handoff risk (criterion #4). The original criterion #3 ("disallowedTools blocks writes") is preserved but with an explicit re-verification step (criterion #3 now references the pre-build smoke test in §9).
 
 ---
 
@@ -917,15 +951,17 @@ Things that came up in brainstorming that we are **not** building:
 - `## Risks / Things To Test` — bullet list of 2-5 items
 - `## Source files inspected` — list of paths the auditor actually read, for auditability
 
-| Variant | Always emits | Suppresses | Unique section |
-|---------|--------------|------------|----------------|
+| Variant | Always emits (beyond shared contract) | Suppresses | Unique section |
+|---------|--------------------------------------|------------|----------------|
 | **started-building** | `## Project Summary`, `## What is already built or in progress`, `## Decisions and dependencies to preserve`, `## Suggested Build Path` (with phases + checkpoints) | nothing from the shared set | `## What is complete vs. still needed for v1` — explicit gap analysis between current state and shippable v1 |
 | **greenfield** | `## Project Summary`, `## Suggested Build Path` | `## What is already built or in progress` (nothing exists) | `## MVP scope proposal` — a single prioritized list of features that constitute the smallest shippable product, with explicit deferrals |
 | **mvp-shipped** | `## Project Summary`, `## Suggested Build Path` (phases for v2) | `## What is already built or in progress` (v1 is shipped, not in progress) | `## v2 scope proposal` — what v1 taught you that should inform v2, plus what v1 should NOT carry forward |
 | **stuck** | `## Risks / Things To Test` | `## Suggested Build Path` (no phases — the Build Path is the problem, not the answer) | `## Failure modes` — diagnosis of WHY the current approach isn't working, with specific evidence from prior checkpoint attempts (referenced by ID) |
-| **pivot** | `## Project Summary`, `## Suggested Build Path`, `## Memory Suggestions` | `## What is already built or in progress` (mostly irrelevant after pivot) | `## Pivot delta` — explicit list of what changes (tech, scope, audience, constraints) and what survives from the old direction. The whole variant exists to make the user articulate what they're keeping vs. throwing away. |
-| **postmortem** | `## Memory Suggestions` | `## Suggested Build Path` (no Build Path — that's what mvp-shipped is for) | `## Lessons extracted` — the postmortem-specific output. Memories only. No phases, no current pointer, no plans. The variant's job is to crystallize learnings into durable memory, not to plan forward. |
+| **pivot** | `## Project Summary`, `## Suggested Build Path` | `## What is already built or in progress` (mostly irrelevant after pivot) | `## Pivot delta` — explicit list of what changes (tech, scope, audience, constraints) and what survives from the old direction. The whole variant exists to make the user articulate what they're keeping vs. throwing away. |
+| **postmortem** | _(no additional sections — only the shared contract)_ | `## Suggested Build Path` (no Build Path — that's what mvp-shipped is for) | `## Lessons extracted` — the postmortem-specific output. Memories only. No phases, no current pointer, no plans. The variant's job is to crystallize learnings into durable memory, not to plan forward. |
 | **handoff** | `## Project Summary` | `## Suggested Build Path` (the handoff recipient will run their own audit), `## What is already built or in progress` (collapses into the project summary) | `## What you need to know` — a self-contained onboarding doc for someone new: current state, active constraints, the 5 most important memories, the 3 most important risks, and the "if I were you, I'd start here" pointer |
+
+**Note on the shared contract:** `## Memory Suggestions`, `## Risks / Things To Test`, and `## Source files inspected` are emitted by **every** variant. The per-variant "Always emits" column lists only sections **beyond** the shared contract. `pivot` and `postmortem` previously listed `## Memory Suggestions` in the per-variant column, creating a visual conflict with the shared contract row — removed.
 
 ---
 

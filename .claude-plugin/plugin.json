@@ -1,0 +1,11 @@
+{
+  "name": "buildpath",
+  "description": "Guided AI build workflow with persistent project memory. Replicates the AIAnchor Build Path loop locally as a Claude Code plugin.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Saadiq Horton",
+    "email": "saadiqhorton@gmail.com"
+  },
+  "homepage": "https://github.com/saadiqhorton/buildpath-plugin",
+  "keywords": ["buildpath", "ai-workflow", "project-memory", "planning", "build-paths"]
+}
