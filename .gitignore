@@ -1,0 +1,11 @@
+# Test fixtures: ignore their build artifacts, keep the fixture source
+tests/fixtures/*/node_modules/
+tests/fixtures/*/dist/
+tests/fixtures/*/.venv/
+tests/fixtures/*/__pycache__/
+tests/fixtures/*/.pytest_cache/
+
+# Local Claude Code session artifacts
+.claude/
+*.swp
+.DS_Store
