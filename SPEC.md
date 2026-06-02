@@ -146,6 +146,10 @@ isolation: worktree
 
 **Why `isolation: worktree`:** The auditor gets a clean snapshot of HEAD. Uncommitted user changes don't pollute the audit. The worktree is automatic, the user doesn't manage it.
 
+**Worktree isolation fallback:** include this in the auditor's body, not just the spec:
+
+> If the Claude Code runtime does not support `isolation: worktree` for plugin agents (some versions or configurations strip it), fall back to reading from the current working directory. In that case, the audit may see uncommitted changes. The init skill should warn the user: "Worktree isolation unavailable — auditing the working tree as-is, including any uncommitted changes." Document the fallback in the agent body so the failure mode is owned by the plugin, not left to spec reading.
+
 **Why `model: opus`:** The audit is a synthesis job over a real codebase. Quality matters more than cost.
 
 **Why `maxTurns: 30`:** Enough to map a real repo. Beyond 30 turns, the audit is going in circles — user should switch to the `stuck` variant.
@@ -319,6 +323,48 @@ Five skills, each in `skills/<name>/SKILL.md` with optional `references/` subdir
 6. Print the new current checkpoint, suggest `/buildpath:checkpoint` to start it
 
 **Edge case:** User says "I want to skip this checkpoint entirely" (decided it's not needed). Skill asks for a reason, logs it as a memory suggestion, advances.
+
+**SKILL.md body structure (all five skills):** Each skill's `SKILL.md` should follow the GSD pattern for auditability and lazy loading of reference content. The top of each file is YAML frontmatter, then a `<objective>` block, then an `<execution_context>` block:
+
+```yaml
+---
+name: buildpath:init
+description: Initialize a buildpath workflow in the current repo. Scaffolds .buildpath/ from a variant audit.
+allowed-tools: [Read, Bash, Agent, AskUserQuestion]
+requires: []    # init is the entry point, no prerequisites
+---
+```
+
+```markdown
+<objective>
+Initialize a buildpath workflow by running the auditor agent against the current
+repo and scaffolding `.buildpath/` from the result, after human approval.
+
+**Creates:**
+- `.buildpath/build-path.yaml` — phases + checkpoints + current pointer
+- `.buildpath/memories/<NNN>-<slug>.md` — initial memory blocks (one file per memory)
+- `.buildpath/inbox.md` — empty inbox with header
+</objective>
+
+<execution_context>
+@~/.claude/plugins/buildpath/skills/init/references/variant-picker.md
+@~/.claude/plugins/buildpath/agents/buildpath-auditor.md
+</execution_context>
+```
+
+The `<objective>` block lists artifacts the skill creates — makes the plugin auditable at a glance. The `<execution_context>` block uses `@`-references to pull in heavy reference content (variant picker, agent definitions) without inlining it. This is the GSD pattern and it's the right shape for buildpath.
+
+**`requires:` frontmatter:** skills that depend on `init` having run declare it:
+
+| Skill | `requires:` |
+|-------|-------------|
+| `init` | _(none — entry point)_ |
+| `checkpoint` | `[init]` |
+| `review` | `[init]` |
+| `export` | `[init]` |
+| `advance` | `[init]` |
+
+This makes the dependency graph machine-readable. A skill that fires before its requirements are met should print a redirect to the prerequisite (e.g., `/buildpath:checkpoint` before `/buildpath:init` → "Run /buildpath:init first to scaffold .buildpath/"). The spec's prose descriptions in §4.3 already specify this behavior; the `requires` field makes it formal.
 
 ### 4.4 Variant Prompts
 
@@ -889,6 +935,61 @@ Things that came up in brainstorming that we are **not** building:
 - `postmortem` not emitting a Build Path is what makes it different from `mvp-shipped`. Without that suppression, both variants produce nearly identical output.
 - `handoff` suppressing the Build Path is the move. A handoff recipient shouldn't be handed your plan; they should be handed the context they need to make their own plan. The variant's job is to compress your head, not your roadmap.
 - `greenfield` and `mvp-shipped` look similar (both produce a Build Path) but the "Unique section" is structurally different: greenfield proposes MVP scope, mvp-shipped proposes v2 scope informed by v1 learnings. The table makes that explicit.
+
+---
+
+# §14 — Amendments Based on Plugin Research
+
+Compared against three working Claude Code plugins: **GSD — Get Shit Done** (glittercowboy, 67 commands + 33 agents), **gstack** (Garry Tan / YC, 12 skills, ships with 5,400-line CLAUDE.md), and the official **frontend-design** plugin (anthropics, 1 skill, 60 lines). The comparison sharpened the spec in three places.
+
+## Amendment 1: `execution_context` `@`-reference pattern + `<objective>` "Creates:" block
+
+Adopted from GSD. Every GSD command starts with a `<objective>` block listing the artifacts the command creates (e.g., `Creates: .planning/PROJECT.md, .planning/ROADMAP.md, .planning/STATE.md`), then a `<execution_context>` block using `@`-references to pull in heavy reference content:
+
+```markdown
+<execution_context>
+@~/.claude/get-shit-done/workflows/new-project.md
+@~/.claude/get-shit-done/references/questioning.md
+</execution_context>
+```
+
+This pattern is now baked into the buildpath skill bodies. The `<objective>` block makes each skill auditable at a glance — you can see what files it creates without reading the prose. The `<execution_context>` block keeps SKILL.md short by pulling reference content lazily. Added to each of the five skills in §4.3 (full text in the §4.3.5 advance flow).
+
+## Amendment 2: `requires:` frontmatter on dependent skills
+
+Adopted from GSD's `requires: [config, phase, plan-phase]` field. Buildpath's `checkpoint`, `review`, `export`, and `advance` skills all require `init` to have run first. Adding `requires: [init]` to their frontmatter makes the dependency graph machine-readable. The init skill has no `requires` (entry point). Behavior on unmet requirements is the same as the spec already describes in §4.3: redirect to the prerequisite.
+
+## Amendment 3: Worktree isolation fallback promoted to the auditor's body
+
+Both GSD and the official frontend-design plugin don't use `isolation: worktree` for their agents. The field is documented as supported but not commonly used in practice. The spec already noted a fallback in §8.2; this amendment promotes that fallback into the auditor agent's body, so the failure mode is documented in the plugin itself rather than only in the spec. The init skill warns the user when the fallback is in effect.
+
+## Things that did NOT change
+
+Confirmed correct against the comparison:
+
+- **File count (35)** — smaller than GSD (100+ files), larger than frontend-design (3 files), correctly sized for the scope. Don't pad to match.
+- **Agent count (4)** — GSD has 33 because it's a role-per-domain system (planner, executor, verifier, UI auditor, security auditor, etc.). Buildpath has 4 because each agent does a distinct job, not a domain. 4 is the right number.
+- **No LLM calls in the plugin** — GSD drives Claude directly; buildpath doesn't. That is the whole differentiator (per §1, "the LLM call itself remaining in the user's existing AI tool"). Don't change this.
+- **Narrow hook pattern list (no `rm -rf`)** — GSD has 13 hook files including `gsd-read-injection-scanner.js`, `gsd-prompt-guard.js`, `gsd-workflow-guard.js`. Buildpath has 1, scoped narrowly. Buildpath is correctly conservative; GSD's aggressive guarding is overkill for a state-tracking plugin.
+- **§A variant output contract** — more rigorous than GSD (which has no formal "what each command's output must contain" contract) and gstack. Keep as a buildpath differentiator.
+- **Deterministic CLAUDE.md export** — none of the comparison plugins claim this. It's a real testable property and a real differentiator. Keep.
+- **disallowedTools enforcement** — none of the comparison plugins use this. Buildpath's `disallowedTools: Write, Edit, NotebookEdit` on the auditor is a stronger guarantee than GSD's prose instructions. Keep as the documented differentiator.
+- **Top-level `schema/` cluster** — GSD uses `.planning/` for state, buildpath uses `.buildpath/`. Schema validation is buildpath-specific rigor that GSD doesn't have. Keep.
+- **Repo-local state** — same as GSD. Correct call.
+- **Human-in-the-loop review gate** — the AIAnchor pattern that GSD doesn't really replicate. Buildpath's `inbox.md` + approve/reject is the part that makes the plugin trustworthy. Keep.
+
+## What the comparison plugins do that buildpath deliberately doesn't
+
+For the record, so the gaps are conscious:
+
+- **GSD's 67 commands** including `discuss-phase`, `plan-phase`, `execute-phase`, `verify-work`, `retro`, `stats`, `workstreams` — buildpath has 5. Buildpath is doing one loop, not driving the full dev cycle.
+- **GSD's statusline hook** showing model, task, context usage — buildpath doesn't have one. Could add later: "Phase 1 → 1.1" in the statusline would be a nice UX win. Not v0.1.
+- **gstack's persistent browser daemon** for QA testing — out of scope, buildpath doesn't do browser automation.
+- **GSD's per-task fresh subagent** to defeat context rot — buildpath sidesteps this by not driving Claude at all. The user runs the AI tool in their own session, which is naturally fresh per call.
+
+## The category
+
+Buildpath belongs in the same family as GSD and gstack: a Claude Code plugin that wraps AI-assisted work in a workflow. Smaller than either because the job is smaller. The user who installs buildpath is the same user who already runs GSD or gstack. The plugin has to feel like it belongs in that workflow — same plugin-shaped primitives, same skill-body conventions, same dependency-aware command design.
 
 ---
 
