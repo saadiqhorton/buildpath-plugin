@@ -533,32 +533,18 @@ Three shell scripts in `scripts/`.
 
 **`rm -rf` is explicitly NOT in the pattern list** — too common for legitimate cleanup. If we add it later, the friction will be real; the spec calls out the trade-off now so the decision is conscious, not accidental.
 
-### 4.8 Tests
+### 4.8 Testing
 
-Three fixture repos plus three test scripts. Tests are bash, run without Claude Code involved.
+No test fixtures, no test scripts, no golden files. The plugin is tested by running it on real repos. The verification path:
 
-**`tests/fixtures/empty-repo/`** — `greenfield` variant target. Just `.git/` + a README saying "empty."
+- **Schemas** — `validate-state.sh` is exercised on every actual write (PostToolUse hook in §4.6), so the script gets tested organically the first time the plugin writes anything.
+- **Auditor** — tested by running `/buildpath:init` on `~/resq` (the original audit we proved in May 2026).
+- **Reviewer** — tested by pasting a real AI response into `/buildpath:review` after running a checkpoint prompt.
+- **Exporter** — tested by running `/buildpath:export` twice on the same state and confirming the output is identical.
+- **Hooks** — tested by trying `npm publish` (or any pattern in the list) and confirming the `exit 2` block.
+- **Variants** — tested by running each variant against the appropriate fixture-style scenario (greenfield on an empty repo, mvp-shipped on ResQ after the audit, stuck on a checkpoint that isn't moving, etc.).
 
-**`tests/fixtures/partial-repo/`** — `started-building` variant target. A small TypeScript project, ~5 source files, partial implementation, no tests yet.
-
-**`tests/fixtures/shipped-repo/`** — `mvp-shipped` / `postmortem` variant target. A complete small project, versioned, with a CHANGELOG.
-
-**`tests/test-auditor.sh`**
-- For each fixture, runs the auditor agent with the matching variant prompt
-- Validates the auditor's output against `schema/build-path.schema.json` + `schema/memory.schema.json`
-- Stores golden output files in `tests/golden/` for regression testing
-- Exits non-zero if any fixture produces invalid output
-- Includes an explicit test that the auditor's `disallowedTools` actually blocks writes (success criterion §10.3)
-
-**`tests/test-reviewer.sh`**
-- Pastes canned AI responses (stored in `tests/fixtures/responses/`) into the reviewer
-- Validates the inbox proposal format
-- Confirms the reviewer did NOT auto-apply (no writes to `.buildpath/memories/`)
-
-**`tests/test-export.sh`**
-- Runs the exporter against a known state
-- Diffs the output against `tests/golden/claude.md`
-- Byte-identical match required (deterministic claim)
+The first end-to-end run on `~/resq` is the test. If something breaks, fix it and re-run. Synthetic test infrastructure for a personal plugin is overhead that doesn't pay back.
 
 ---
 
@@ -809,17 +795,6 @@ buildpath-plugin/
 ├── hooks/
 │   └── hooks.json
 │
-├── tests/
-│   ├── fixtures/
-│   │   ├── empty-repo/
-│   │   ├── partial-repo/
-│   │   └── shipped-repo/
-│   ├── golden/
-│   │   ├── empty-repo-build-path.yaml
-│   │   ├── partial-repo-build-path.yaml
-│   │   └── claude.md
-│   └── test-{auditor,reviewer,export}.sh
-│
 ├── .gitignore
 ├── LICENSE
 ├── SPEC.md                                  # this file
@@ -846,21 +821,20 @@ buildpath-plugin/
 This is the order of file creation. The whole plugin is built in one pass — no progressive versions.
 
 1. **Repo init** — `git init` (done), `.gitignore`, `LICENSE`, `README.md`, `CHANGELOG.md`, `SPEC.md` (this file)
-2. **Manifest** — `.claude-plugin/plugin.json`
+2. **Manifest** — `.claude-plugin/plugin.json` + `.claude-plugin/marketplace.json`
 3. **Schemas first** — `schema/build-path.schema.json`, `schema/memory.schema.json`, `schema/inbox.schema.json` + examples. These are the contract everything else writes against.
-4. **Schemas → scripts** — `scripts/validate-state.sh` against the schemas. Test it works on a hand-written valid + invalid example before any agent tries to write.
+4. **Schemas → scripts** — `scripts/validate-state.sh` against the schemas. Test it on a hand-written valid + invalid example before any agent tries to write.
 5. **One variant prompt end-to-end** — write `prompts/started-building.md` (the one we already proved against ResQ). Wire it through the auditor. Run against a real repo. See what breaks. Then write the other six.
 6. **Auditor agent** — `agents/buildpath-auditor.md`. Test it in isolation against `~/resq` using `claude --agent buildpath-auditor`. Verify the disallowedTools actually block writes.
 7. **Init skill** — `skills/init/SKILL.md` + `references/variant-picker.md`. End-to-end test: run `/buildpath:init` on `~/resq`, get a real `.buildpath/` directory, validate it parses.
 8. **Checkpoint runner + skill** — `agents/buildpath-checkpoint-runner.md` + `skills/checkpoint/SKILL.md`. Test: run `/buildpath:checkpoint` after init, get a copy-paste-ready prompt.
-9. **Reviewer + review skill** — `agents/buildpath-reviewer.md` + `skills/review/SKILL.md`. Test: paste a canned AI response, verify inbox.md gets the proposals, verify nothing auto-applied.
-10. **Exporter + export skill** — `agents/buildpath-context-exporter.md` + `skills/export/SKILL.md` + `scripts/export-context.sh`. Test: export to CLAUDE.md, diff against golden file, confirm deterministic.
+9. **Reviewer + review skill** — `agents/buildpath-reviewer.md` + `skills/review/SKILL.md`. Test: paste a real AI response, verify inbox.md gets the proposals, verify nothing auto-applied.
+10. **Exporter + export skill** — `agents/buildpath-context-exporter.md` + `skills/export/SKILL.md` + `scripts/export-context.sh`. Test: export to CLAUDE.md, run twice, confirm identical.
 11. **Advance skill** — `skills/advance/SKILL.md`. Test: mark checkpoint complete, verify pointer advances, verify schema validates, verify terminal state (`status: complete`) when last checkpoint is done.
 12. **Hooks** — `hooks/hooks.json` + `scripts/block-destructive.sh` + `scripts/validate-state.sh` wired into `PostToolUse`.
-13. **Tests** — three fixtures + three test scripts. Run end-to-end, fix anything that breaks.
-14. **README polish** — install + 3-command quickstart, the loop diagram, screenshots of an example `.buildpath/`.
+13. **README polish** — install + 3-command quickstart, the loop diagram, screenshots of an example `.buildpath/`.
 
-**Estimated total file count: 36** (35 plugin files + `.claude-plugin/marketplace.json`). Small for a Claude Code plugin. All built in one pass.
+**Estimated total file count: 33** (32 plugin files + `.claude-plugin/marketplace.json`). Small for a Claude Code plugin. All built in one pass.
 
 ---
 
@@ -870,20 +844,17 @@ The plugin is "done" when all of these are true:
 
 1. `/plugin marketplace add saadiqhorton/buildpath-plugin && /plugin install buildpath@buildpath-plugin` works in a fresh Claude Code session (not just `claude --plugin-dir`)
 2. `/buildpath:init` on `~/resq` (or any real project) produces a `.buildpath/` directory that parses against the schema
-3. The auditor's `disallowedTools` is verified to block `Write` calls at the runtime level — verified in `test-auditor.sh` by attempting a write and asserting the failure is a runtime permissions error, not the LLM choosing to refuse.
+3. The auditor's `disallowedTools` blocks `Write` calls at the runtime level. Verified by the first time the auditor runs against `~/resq` and any write attempt fails with a permissions error.
 4. The skill-to-agent handoff works: `/buildpath:init` runs the audit inside the `buildpath-auditor` subagent, not the main session. Verified by the first real run on `~/resq`.
 5. `/buildpath:checkpoint` produces a focused prompt that, when run through Claude Code, returns a response the `/buildpath:review` skill can parse into valid inbox proposals
-6. `/buildpath:export` produces a CLAUDE.md that is byte-identical when run twice on the same state (deterministic property)
+6. `/buildpath:export` produces a CLAUDE.md that is byte-identical when run twice on the same state. Verified by running it twice and diffing.
 7. `/buildpath:advance` correctly moves the current pointer through phases and checkpoints, validates the new state, and updates CLAUDE.md on the next export
 8. When the last checkpoint is completed, `status` flips to `complete` in `build-path.yaml`, and `/buildpath:export` emits the `— COMPLETE` header
-9. `hooks/hooks.json` blocks the narrow destructive pattern list at the runtime level (test: try `npm publish`, confirm `exit 2`)
-10. `validate-state.sh` failure path is correct: file stays in place, error surfaces to user, `git checkout -- <file>` revert is suggested
-11. `tests/test-*.sh` pass on all three fixture repos
-12. The seven variant prompts produce structurally distinct outputs per §A. Specifically: `stuck` emits `## Failure modes` and suppresses `## Suggested Build Path`. `postmortem` emits only memories and no Build Path. `handoff` suppresses the Build Path and emits `## What you need to know`.
-13. README has a 3-command install + 3-command first-run quickstart
-14. The plugin can be used to actually work through one of the user's real projects (ResQ, NBA stats predictor, or another) end-to-end
-
-**Renumbering note:** success criteria #1 (marketplace install) and #4 (handoff in subagent) were added after the Claude review. Criterion #3 is the runtime-disallowedTools verification, covered by `test-auditor.sh`.
+9. `hooks/hooks.json` blocks the narrow destructive pattern list at the runtime level. Verified by trying `npm publish` (or any pattern in the list) and confirming the `exit 2` block.
+10. `validate-state.sh` failure path is correct: file stays in place, error surfaces to user, `git checkout -- <file>` revert is suggested. Verified by writing a known-bad file and observing the behavior.
+11. The seven variant prompts produce structurally distinct outputs per §A. Verified by running each variant against the appropriate scenario and checking the output sections.
+12. README has a 3-command install + 3-command first-run quickstart
+13. The plugin can be used to actually work through one of the user's real projects (ResQ, NBA stats predictor, or another) end-to-end
 
 ---
 
@@ -891,14 +862,14 @@ The plugin is "done" when all of these are true:
 
 | Risk | Severity | Mitigation |
 |------|----------|------------|
-| `disallowedTools` doesn't actually block writes (Claude Code runtime bug or schema misinterpretation) | High | Explicit test in `test-auditor.sh` — attempt a write, assert failure (success criterion #3) |
-| Variant prompts are too generic and produce the same output for different variants | Medium | The §A table is the canary. `stuck` not emitting `## Failure modes` means the variant failed. Test per success criterion #11. |
+| `disallowedTools` doesn't actually block writes (Claude Code runtime bug or schema misinterpretation) | High | Verified by the first run of the auditor against `~/resq` — any write attempt fails with a runtime permissions error (success criterion #3) |
+| Variant prompts are too generic and produce the same output for different variants | Medium | The §A table is the canary. `stuck` not emitting `## Failure modes` means the variant failed. Verified by running each variant against its scenario (success criterion #11) |
 | `.buildpath/` becomes noise in `git status` if user has many tiny changes | Low | `.gitignore` option documented; default is "track everything" |
 | User's repo is huge (10k+ files) — auditor exceeds `maxTurns: 30` | Medium | Document the limit; for huge repos, suggest running the auditor on a subdirectory first |
 | Schema changes break existing `.buildpath/` files in user repos | High (future) | Migration script required before any breaking schema change (see §8.5) |
 | Plugin agent frontmatter doesn't accept `isolation: "worktree"` | Low | Fall back to no isolation; the auditor still reads from cwd, just sees uncommitted changes too |
 | Claude Code plugin format changes (Anthropic has shipped+yanked features before) | Medium | Pin to a known-good Claude Code version in README; track upstream changes |
-| Hook script reads tool input incorrectly (env var vs stdin JSON) | Medium | Spec already corrected to use `jq` on stdin per official docs. Test in `test-block-destructive.sh` if we add one. |
+| Hook script reads tool input incorrectly (env var vs stdin JSON) | Low | Spec uses `jq` on stdin per official hooks reference. Verified by trying a destructive pattern and confirming the `exit 2` block (success criterion #9) |
 
 ---
 
