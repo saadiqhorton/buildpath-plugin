@@ -1,0 +1,38 @@
+project:
+  name: "ResQ AI Rescue Agent"
+  summary: "Terminal-based AI agent that scans half-finished projects and produces rescue reports."
+  created_at: "2026-06-02T14:30:00Z"
+  completed_at: null
+  variant: "started-building"
+
+status: active  # active | complete
+
+phases:
+  - title: "Stabilize & Ship v1"
+    description: "Fix platform compatibility, close gaps in CLI surface, add integration test."
+    status: "current"
+    checkpoints:
+      - id: "1.1"
+        title: "Fix npm install on ARM64 Linux"
+        status: "current"
+      - id: "1.2"
+        title: "Add --verbose flag"
+        status: "pending"
+      - id: "1.3"
+        title: "Add --output flag"
+        status: "pending"
+
+  - title: "Polish & Publish"
+    description: "Ship to npm, add final integration test, verify install works for fresh users."
+    status: "pending"
+    checkpoints:
+      - id: "2.1"
+        title: "Publish to npm"
+        status: "pending"
+      - id: "2.2"
+        title: "Add smoke/integration test"
+        status: "pending"
+
+current:
+  phase_index: 0
+  checkpoint_index: 0

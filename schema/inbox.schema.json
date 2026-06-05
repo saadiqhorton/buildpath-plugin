@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "inbox.md (parsed)",
+  "description": "Schema for the parsed AST of .buildpath/inbox.md. The .buildpath/inbox.md file is a markdown document with a strict heading-level contract: H1 = file title (one per file), H2 = entry header (one per review session, with timestamp + source checkpoint), H3 = individual proposal within an entry. The reviewer's parser targets H3 ('### Proposal: ...') as the proposal boundary — using H2 for proposals breaks the parser because it merges proposals into the entry header. This schema validates the shape produced by a markdown parser that walks the file and emits one parsed-AST object conforming to this contract. The actual .md file is parsed into this shape before validation.",
+  "type": "object",
+  "required": ["title", "entries"],
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "type": "string",
+      "description": "The H1 file title (e.g., 'BuildPath Inbox — <project name>')."
+    },
+    "entries": {
+      "type": "array",
+      "description": "Ordered list of review-session entries, one per H2 heading.",
+      "items": {
+        "type": "object",
+        "required": ["timestamp", "source_checkpoint", "proposals"],
+        "additionalProperties": false,
+        "properties": {
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "description": "ISO 8601 timestamp from the H2 entry header."
+          },
+          "source_checkpoint": {
+            "type": "string",
+            "description": "The checkpoint id the entry's review session refers to (e.g., '1.1')."
+          },
+          "proposals": {
+            "type": "array",
+            "description": "Ordered list of proposals within this entry, one per H3 heading.",
+            "items": {
+              "type": "object",
+              "required": ["type", "title", "source", "suggested_details", "status"],
+              "additionalProperties": false,
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": ["principle", "do-not-build", "decision", "risk", "lesson"],
+                  "description": "Classification of the proposal — matches the memory intent enum."
+                },
+                "title": {
+                  "type": "string",
+                  "description": "Proposal title (the part after the em-dash in the H3 heading)."
+                },
+                "source": {
+                  "type": "string",
+                  "description": "Free-form source reference (e.g., 'AI response to checkpoint 1.1')."
+                },
+                "suggested_details": {
+                  "type": "string",
+                  "description": "The proposed body text — what would become the memory details if approved."
+                },
+                "status": {
+                  "type": "string",
+                  "enum": ["pending", "approved", "rejected", "edited"],
+                  "description": "Status marker — taken from the trailing '[pending] | [approved] | [rejected] | [edited]' line of each H3 proposal block."
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
